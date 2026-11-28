@@ -51,7 +51,8 @@ if "kubernetes" not in sys.modules:
 import main  # noqa: E402
 
 
-def route(ns, name, hostnames, section="http", deleted=False, annotations=None):
+def route(ns, name, hostnames, section="http", deleted=False, annotations=None,
+          backend=True):
     meta = {"namespace": ns, "name": name}
     if deleted:
         meta["deletionTimestamp"] = "2026-01-01T00:00:00Z"
@@ -61,7 +62,11 @@ def route(ns, name, hostnames, section="http", deleted=False, annotations=None):
            "name": "public", "namespace": "gateway-system"}
     if section is not None:
         ref["sectionName"] = section
-    return {"metadata": meta, "spec": {"hostnames": hostnames, "parentRefs": [ref]}}
+    rule = ({"backendRefs": [{"name": "app", "port": 80}]} if backend
+            else {"filters": [{"type": "RequestRedirect",
+                               "requestRedirect": {"scheme": "https"}}]})
+    return {"metadata": meta,
+            "spec": {"hostnames": hostnames, "parentRefs": [ref], "rules": [rule]}}
 
 
 class _FakeApi:
@@ -96,12 +101,29 @@ class PublicRoutesTest(unittest.TestCase):
                          {"any.example.com": "default/any",
                           "http.example.com": "default/web"})
 
+    def test_redirect_only_route_is_not_synced(self):
+        # A route that only redirects never reaches a backend: giving it a Caddy
+        # entry would make Caddy own the hostname and shadow the cluster answer.
+        items = [route("default", "redir", ["redir.example.com"], backend=False),
+                 route("default", "web", ["http.example.com"])]
+        self.assertEqual(main.public_routes(items),
+                         {"http.example.com": "default/web"})
+
 
 class ReconcileTest(unittest.TestCase):
-    def _reconcile(self, items, reverses=(), handles=()):
-        """Run reconcile() with the OPNsense API and k8s client mocked."""
+    def setUp(self):
+        # The lazy guardrail caches the last desired state module-wide.
+        main._state.update(fingerprint=None, clean=False)
+
+    def _reconcile(self, items, reverses=(), handles=(), force=False):
+        """Run reconcile() with the OPNsense API and k8s client mocked.
+
+        Returns (changes, writes, reads): writes are the OPNsense write calls,
+        reads the search calls (an empty run means the lazy guardrail fired).
+        """
         api = _FakeApi(items)
         calls = []
+        reads = []
 
         def fake_opnsense(method, path, body=None):
             calls.append((method, path, body))
@@ -110,13 +132,14 @@ class ReconcileTest(unittest.TestCase):
             return {}
 
         def fake_search_all(path):
+            reads.append(path)
             return list(reverses) if "ReverseProxy" in path else list(handles)
 
         with mock.patch.object(main, "_custom_api", return_value=api), \
                 mock.patch.object(main, "_opnsense", side_effect=fake_opnsense), \
                 mock.patch.object(main, "_search_all", side_effect=fake_search_all):
-            changes = main.reconcile()
-        return changes, calls
+            changes = main.reconcile(force=force)
+        return changes, calls, reads
 
     def test_stale_handle_deleted_before_new_one_added(self):
         rid = "default/web"
@@ -127,7 +150,7 @@ class ReconcileTest(unittest.TestCase):
                  "ToDomain": "10.0.0.1", "ToPort": "80"}
         items = [route("default", "web", ["app.example.com"])]
 
-        changes, calls = self._reconcile(items, reverses=[rev], handles=[stale])
+        changes, calls, _ = self._reconcile(items, reverses=[rev], handles=[stale])
 
         self.assertIn("handle", changes)
         paths = [c[1] for c in calls]
@@ -150,7 +173,7 @@ class ReconcileTest(unittest.TestCase):
         stale = dict(good, uuid="h-old", ToDomain="10.0.0.1")
         items = [route("default", "web", ["app.example.com"])]
 
-        changes, calls = self._reconcile(items, reverses=[rev], handles=[good, stale])
+        changes, calls, _ = self._reconcile(items, reverses=[rev], handles=[good, stale])
 
         self.assertEqual([c[1] for c in calls],
                          ["/api/caddy/reverse_proxy/delHandle/h-old",
@@ -161,13 +184,13 @@ class ReconcileTest(unittest.TestCase):
                "description": "added by hand in the GUI"}
 
         # no annotation: the manual entry is left untouched
-        changes, calls = self._reconcile(
+        changes, calls, _ = self._reconcile(
             [route("default", "web", ["app.example.com"])], reverses=[rev])
         self.assertEqual(changes, [])
         self.assertEqual(calls, [])
 
         # explicit annotation: the entry is adopted (marked) and routed
-        changes, calls = self._reconcile(
+        changes, calls, _ = self._reconcile(
             [route("default", "web", ["app.example.com"],
                    annotations={main.ADOPT_ANNOTATION: "true"})], reverses=[rev])
         self.assertIn("adopt", changes)
@@ -175,6 +198,44 @@ class ReconcileTest(unittest.TestCase):
         self.assertIn("/api/caddy/reverse_proxy/setReverseProxy/rev-manual",
                       [c[1] for c in calls])
         self.assertIn("/api/caddy/reverse_proxy/addHandle", [c[1] for c in calls])
+
+
+    def test_unchanged_desired_state_skips_opnsense(self):
+        rid = "default/web"
+        rev = {"uuid": "rev1", "FromDomain": "app.example.com",
+               "description": main._marker(rid)}
+        good = {"uuid": "h-ok", "reverse": "rev1", "HandleType": "handle",
+                "HandlePath": "", "HandleDirective": "reverse_proxy",
+                "ToDomain": main.UPSTREAM_HOST, "ToPort": main.UPSTREAM_PORT}
+        items = [route("default", "web", ["app.example.com"])]
+
+        # first pass: converged, so nothing is written
+        changes, calls, reads = self._reconcile(items, reverses=[rev], handles=[good])
+        self.assertEqual(changes, [])
+        self.assertEqual(calls, [])
+        self.assertEqual(len(reads), 2)
+
+        # second pass, same desired state: not even a read
+        changes, calls, reads = self._reconcile(items, reverses=[rev], handles=[good])
+        self.assertEqual(changes, [])
+        self.assertEqual(calls, [])
+        self.assertEqual(reads, [])
+
+        # the drift timer forces the verification anyway
+        changes, calls, reads = self._reconcile(items, reverses=[rev], handles=[good],
+                                                force=True)
+        self.assertEqual(changes, [])
+        self.assertEqual(calls, [])
+        self.assertEqual(len(reads), 2)
+
+    def test_desired_state_change_wakes_the_reconciler(self):
+        items = [route("default", "web", ["app.example.com"])]
+        self._reconcile(items, reverses=[], handles=[])
+        # a second hostname lands: the fingerprint changes, the pass runs again
+        items = items + [route("default", "web2", ["app2.example.com"])]
+        changes, calls, reads = self._reconcile(items, reverses=[], handles=[])
+        self.assertEqual(len(changes), 2)
+        self.assertIn("/api/caddy/service/reconfigure", [c[1] for c in calls])
 
 
 if __name__ == "__main__":

@@ -15,10 +15,17 @@ HTTPRoute (entries already owned by the operator are re-marked without it).
 
 Public route convention: parentRef -> Gateway GATEWAY_NAME/GATEWAY_NAMESPACE with
 sectionName `http` (or no sectionName). A route attached only to an https-* listener
-is not reachable through the :80 upstream and is therefore not synced.
+is not reachable through the :80 upstream and is therefore not synced. A route
+whose rules carry no backendRefs (RequestRedirect and friends) never reaches a
+backend and is skipped as well: Caddy only routes traffic, it does not answer it.
+
+Lazy guardrail: the OPNsense API is only queried when the desired state changed
+since the last clean pass. Watch events are therefore free when nothing moves,
+and the drift timer is the only forced verification.
 """
 
 import base64
+import hashlib
 import json
 import logging
 import os
@@ -123,6 +130,19 @@ def _adopt_allowed(item):
     return (item.get("metadata", {}).get("annotations") or {}).get(ADOPT_ANNOTATION) == "true"
 
 
+def _has_backend(item):
+    """True when at least one rule forwards traffic to a backend.
+
+    A route whose rules only carry filters (RequestRedirect, ...) never reaches
+    a backend: there is nothing for Caddy to proxy to. Syncing it would make
+    Caddy own the hostname and shadow the redirect the cluster already answers.
+    """
+    for rule in item.get("spec", {}).get("rules") or []:
+        if rule.get("backendRefs"):
+            return True
+    return False
+
+
 # Hostnames end up verbatim in a generated Caddyfile: reject anything outside
 # the Gateway API hostname shape before it reaches OPNsense.
 _HOSTNAME_RE = re.compile(r"^(?:\*\.)?[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+$")
@@ -147,6 +167,10 @@ def public_routes(items):
                     and p.get("sectionName") in (None, LISTENER_HTTP)):
                 attached = True
         if not attached:
+            continue
+        if not _has_backend(item):
+            # Redirect-only route: the cluster answers it, Caddy has no backend.
+            log.info("route %s: no backendRefs, not synced", rid)
             continue
         for h in spec.get("hostnames") or []:
             if len(h) > 253 or not _HOSTNAME_RE.match(h):
@@ -199,12 +223,39 @@ def _handle_matches(handle, reverse_uuid, rid):
 
 # --- reconcile ----------------------------------------------------------------
 
-def reconcile():
-    """Full diff desired (cluster) vs live (Caddy), then apply. Idempotent."""
+# Lazy guardrail state: the last desired state seen and whether it converged.
+# An unchanged desired state means the cluster already says what Caddy runs, so
+# the OPNsense API is not queried again until something moves or the drift
+# timer forces a check.
+_state = {"fingerprint": None, "clean": False}
+
+
+def _desired_fingerprint(desired, items_by_rid):
+    """Identity of the desired state: hostname -> route, plus adoption intent.
+
+    The adopt annotation is part of it: a route that becomes adoptable must wake
+    the reconciler, otherwise the claim would only land on the drift timer.
+    """
+    payload = json.dumps([[h, rid, _adopt_allowed(items_by_rid.get(rid, {}))]
+                          for h, rid in sorted(desired.items())],
+                         separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def reconcile(force=False):
+    """Full diff desired (cluster) vs live (Caddy), then apply. Idempotent.
+
+    force=False short-circuits on an unchanged desired state (zero OPNsense
+    calls); force=True always verifies, which is what the drift timer needs.
+    """
     items = _custom_api().list_cluster_custom_object(
         "gateway.networking.k8s.io", "v1", "httproutes").get("items") or []
     desired = public_routes(items)
     items_by_rid = {_route_id(i["metadata"]["namespace"], i["metadata"]["name"]): i for i in items}
+    fingerprint = _desired_fingerprint(desired, items_by_rid)
+    if not force and _state["clean"] and fingerprint == _state["fingerprint"]:
+        log.debug("desired state unchanged (%s), skipping OPNsense", fingerprint[:12])
+        return []
 
     reverses = _search_all("/api/caddy/reverse_proxy/searchReverseProxy")
     handles = _search_all("/api/caddy/reverse_proxy/searchHandle")
@@ -275,6 +326,10 @@ def reconcile():
     if changes and not PLAN_ONLY:
         out = _opnsense("POST", "/api/caddy/service/reconfigure")
         log.info("caddy reconfigure: %s", out)
+    _state["fingerprint"] = fingerprint
+    # A pass that wrote nothing converged; PLAN_ONLY never converges (nothing
+    # was applied), so the next event must not be short-circuited away.
+    _state["clean"] = not changes or not PLAN_ONLY
     return changes
 
 
@@ -299,7 +354,7 @@ def on_drift_refresh(**_):
     """Refresh interval: catches drift made in the Caddy GUI and transient failures."""
     with _lock:
         try:
-            reconcile()
+            reconcile(force=True)
         except Exception:
             log.exception("drift refresh failed")
 

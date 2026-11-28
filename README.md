@@ -25,8 +25,18 @@ polling), while the OPNsense side is a **refresh interval**
 (`reconcileInterval`, 900 s by default) because os-caddy cannot emit webhooks —
 that is the only way to catch drift made by hand in the Caddy GUI.
 
+Routes whose rules carry no `backendRefs` (a pure `RequestRedirect`, for
+example) are **not** synced: nothing reaches a backend, so Caddy has nothing to
+proxy to and giving it an entry would only shadow the answer the cluster
+already produces.
+
 ## Safety rails
 
+- **Lazy reconciliation**: the OPNsense API is not queried when the desired
+  state has not changed since the last clean pass (watch events cost nothing on
+  an idle cluster). Only the drift timer forces a verification. Changing the
+  set of routes, or making one adoptable, changes the fingerprint and wakes the
+  reconciler immediately.
 - **Ownership marker** in the Caddy entry `description`:
   `[gitops] httproute:<ns>/<name>` (configurable). Only marked entries are
   modified or deleted; manual entries are never touched.
