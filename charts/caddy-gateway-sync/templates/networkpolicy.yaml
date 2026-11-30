@@ -24,8 +24,8 @@ specs:
           - ports:
               - { port: "53", protocol: UDP }
               - { port: "53", protocol: TCP }
-      # Kubernetes API server (hostNetwork static pods).
-      - toEntities: [host]
+      # Kubernetes API server (hostNetwork static pods across all control-plane nodes).
+      - toEntities: [kube-apiserver, host, remote-node]
         toPorts:
           - ports:
               - { port: "443", protocol: TCP }
