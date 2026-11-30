@@ -2,8 +2,29 @@ apiVersion: v1
 entries:
   caddy-gateway-sync:
   - apiVersion: v2
+    appVersion: 0.5.0
+    created: "2026-11-30T13:45:05.166766973Z"
+    description: 'Kubernetes operator that reconciles public Gateway API HTTPRoutes
+      with an OPNsense Caddy reverse proxy (os-caddy plugin): one Caddy reverse proxy
+      + handle per HTTPRoute hostname, TLS terminated at the edge via Let''s Encrypt
+      DNS-01.'
+    digest: 19fa0f89edbeaeeb3b3a4cfbc1d02705e7a6b0424319b351a11afa0a3ba574fc
+    home: https://github.com/pemberton-cluster/caddy-gateway-sync
+    keywords:
+    - gateway-api
+    - opnsense
+    - caddy
+    - gitops
+    maintainers:
+    - name: pemberton-cluster
+    name: caddy-gateway-sync
+    type: application
+    urls:
+    - https://pemberton-cluster.github.io/caddy-gateway-sync/caddy-gateway-sync-0.5.0.tgz
+    version: 0.5.0
+  - apiVersion: v2
     appVersion: 0.4.0
-    created: "2026-11-28T02:36:34.830276025Z"
+    created: "2026-11-30T13:45:05.16626332Z"
     description: 'Kubernetes operator that reconciles public Gateway API HTTPRoutes
       with an OPNsense Caddy reverse proxy (os-caddy plugin): one Caddy reverse proxy
       + handle per HTTPRoute hostname, TLS terminated at the edge via Let''s Encrypt
@@ -24,7 +45,7 @@ entries:
     version: 0.4.0
   - apiVersion: v2
     appVersion: 0.3.3
-    created: "2026-11-28T02:36:34.829858146Z"
+    created: "2026-11-30T13:45:05.165695176Z"
     description: 'Kubernetes operator that reconciles public Gateway API HTTPRoutes
       with an OPNsense Caddy reverse proxy (os-caddy plugin): one Caddy reverse proxy
       + handle per HTTPRoute hostname, TLS terminated at the edge via Let''s Encrypt
@@ -45,7 +66,7 @@ entries:
     version: 0.3.3
   - apiVersion: v2
     appVersion: 0.3.2
-    created: "2026-11-28T02:36:34.829409812Z"
+    created: "2026-11-30T13:45:05.165144816Z"
     description: 'Kubernetes operator that reconciles public Gateway API HTTPRoutes
       with an OPNsense Caddy reverse proxy (os-caddy plugin): one Caddy reverse proxy
       + handle per HTTPRoute hostname, TLS terminated at the edge via Let''s Encrypt
@@ -66,7 +87,7 @@ entries:
     version: 0.3.2
   - apiVersion: v2
     appVersion: 0.3.1
-    created: "2026-11-28T02:36:34.829006223Z"
+    created: "2026-11-30T13:45:05.164595267Z"
     description: 'Kubernetes operator that reconciles public Gateway API HTTPRoutes
       with an OPNsense Caddy reverse proxy (os-caddy plugin): one Caddy reverse proxy
       + handle per HTTPRoute hostname, TLS terminated at the edge via Let''s Encrypt
@@ -87,7 +108,7 @@ entries:
     version: 0.3.1
   - apiVersion: v2
     appVersion: 0.1.0
-    created: "2026-11-28T02:36:34.828527975Z"
+    created: "2026-11-30T13:45:05.16399332Z"
     description: 'Kubernetes operator that reconciles public Gateway API HTTPRoutes
       with an OPNsense Caddy reverse proxy (os-caddy plugin): one Caddy reverse proxy
       + handle per HTTPRoute hostname, TLS terminated at the edge via Let''s Encrypt
@@ -108,7 +129,7 @@ entries:
     version: 0.3.0
   - apiVersion: v2
     appVersion: 0.1.0
-    created: "2026-11-28T02:36:34.828109144Z"
+    created: "2026-11-30T13:45:05.163498183Z"
     description: 'Kubernetes operator that reconciles public Gateway API HTTPRoutes
       with an OPNsense Caddy reverse proxy (os-caddy plugin): one Caddy reverse proxy
       + handle per HTTPRoute hostname, TLS terminated at the edge via Let''s Encrypt
@@ -129,7 +150,7 @@ entries:
     version: 0.2.0
   - apiVersion: v2
     appVersion: 0.1.0
-    created: "2026-11-28T02:36:34.827633149Z"
+    created: "2026-11-30T13:45:05.162944016Z"
     description: 'Kubernetes operator that reconciles public Gateway API HTTPRoutes
       with an OPNsense Caddy reverse proxy (os-caddy plugin): one Caddy reverse proxy
       + handle per HTTPRoute hostname, TLS terminated at the edge via Let''s Encrypt
@@ -148,4 +169,4 @@ entries:
     urls:
     - https://pemberton-cluster.github.io/caddy-gateway-sync/caddy-gateway-sync-0.1.0.tgz
     version: 0.1.0
-generated: "2026-11-28T02:36:34.827059488Z"
+generated: "2026-11-30T13:45:05.162314767Z"
